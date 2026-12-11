@@ -429,7 +429,10 @@ class CollectConsumerScopeInfo : public ExprVisitor {
     // currently we support only textures been made from 5d tensors
     // 5d requirement is not limitation of textures in general, it is limitation how
     // we are representing memory scopes/layout and flattening of textures in tirx
-    if (shape.size() == 5 && shape[4].as<IntImmObj>()->value == 4) {
+    if (shape.size() == 5) {
+      const auto* channels = shape[4].as<IntImmObj>();
+      if (!channels) return "global.texture-nchw";
+      if (channels->value != 4) return "global";
       for (auto ind : shape) {
         if (!ind.as<IntImmObj>()) {
           // Dynamic tensors
