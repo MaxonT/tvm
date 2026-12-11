@@ -22,7 +22,7 @@ from collections.abc import Callable
 
 import tvm
 from tvm_tirx.script.ir_builder import IRBuilder
-from tvm_tirx.tirx import TensorType, Var
+from tvm_tirx.tirx import TensorType, Var, if_then_else
 from tvm_tirx.tirx.script import ir_builder as T
 
 from ..te import extern
@@ -117,7 +117,8 @@ def scanop(
 
     def gen_ir(data_buf, out_buf):
         with IRBuilder() as ib:
-            with T.parallel(0, axis_mul_before * axis_mul_after) as fused:
+            lanes = if_then_else(cumsum_axis_len > 0, axis_mul_before * axis_mul_after, 0)
+            with T.parallel(0, lanes) as fused:
                 i = fused // axis_mul_after
                 j = fused % axis_mul_after
                 base_idx = i * cumsum_axis_len * axis_mul_after + j

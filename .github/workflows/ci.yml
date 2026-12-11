@@ -1,0 +1,46 @@
+name: TOPI scan regression
+on:
+  push:
+    branches: ['tmp/ci-*']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install build requirements
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-dev
+          git submodule update --init --recursive 3rdparty/tvm-tirx
+          python -m pip install 'scikit-build-core>=0.11' 'setuptools-scm>=8' ninja cmake pytest numpy ml_dtypes scipy psutil cloudpickle
+          python -m pip install ./3rdparty/tvm-tirx/3rdparty/tvm-ffi
+      - name: Build and run regression before fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          src=python/tvm/topi/scan.py
+          cp "$src" "$RUNNER_TEMP/fixed.py"
+          git show "HEAD^:$src" > "$src"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTVM_TIRX_USE_LLVM=ON -DTVM_TIRX_USE_CUDA=OFF
+          cmake --build build --parallel 2
+          export PYTHONPATH="$PWD/python:$PWD/3rdparty/tvm-tirx/python"
+          export TVM_TIRX_LIBRARY_PATH="$PWD/build/lib"
+          set +e
+          python -m pytest -v -x tests/python/topi/test_topi_ir_builder.py::test_scan_empty_axis_does_not_write > "$RUNNER_TEMP/before.log" 2>&1
+          status=$?
+          set -e
+          cat "$RUNNER_TEMP/before.log"
+          test "$status" -eq 1
+          grep -q 'Mismatched elements' "$RUNNER_TEMP/before.log"
+          cp "$RUNNER_TEMP/fixed.py" "$src"
+      - name: Run tests with fix
+        run: |
+          export PYTHONPATH="$PWD/python:$PWD/3rdparty/tvm-tirx/python"
+          export TVM_TIRX_LIBRARY_PATH="$PWD/build/lib"
+          python -m pytest -v tests/python/topi/test_topi_ir_builder.py
