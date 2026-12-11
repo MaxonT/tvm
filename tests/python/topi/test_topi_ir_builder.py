@@ -270,6 +270,33 @@ def test_imperative_tensors_numerical(kind):
         tvm_tirx.testing.assert_allclose(result.numpy(), reference, atol=1e-5, rtol=1e-5)
 
 
+@pytest.mark.skipif(not tvm_tirx.runtime.enabled("llvm"), reason="LLVM is not enabled")
+@pytest.mark.parametrize("scan", [topi.cumsum, topi.cumprod])
+@pytest.mark.parametrize("exclusive", [False, True])
+def test_scan_empty_axis_does_not_write(scan, exclusive):
+    n = tirx.Var("n", "int64")
+    x = te.placeholder((2, n, 4), "int64")
+    y = scan(x, axis=1, exclusive=exclusive)
+    execute = tvm_tirx.tirx.compile(te.create_function([x, y]), target="llvm")
+
+    # The empty output has a backing buffer so an erroneous write is observable.
+    backing = np.full(8, 123, dtype="int64")
+    empty_out = np.ndarray((2, 0, 4), dtype="int64", buffer=backing)
+    empty_in = np.ndarray((2, 0, 4), dtype="int64", buffer=np.zeros(8, dtype="int64"))
+    execute(tvm_ffi.from_dlpack(empty_in), tvm_ffi.from_dlpack(empty_out))
+    np.testing.assert_array_equal(backing, np.full(8, 123, dtype="int64"))
+
+    data = np.arange(1, 25, dtype="int64").reshape(2, 3, 4)
+    out = np.empty_like(data)
+    execute(tvm_ffi.from_dlpack(data), tvm_ffi.from_dlpack(out))
+    identity = 0 if scan is topi.cumsum else 1
+    cumulative = np.cumsum if scan is topi.cumsum else np.cumprod
+    expected = cumulative(data, axis=1)
+    if exclusive:
+        expected = np.concatenate((np.full((2, 1, 4), identity), expected[:, :-1, :]), axis=1)
+    np.testing.assert_array_equal(out, expected)
+
+
 def test_topi_tan_requires_float_dtype():
     x = te.placeholder((2, 2), dtype="int32", name="x")
 
