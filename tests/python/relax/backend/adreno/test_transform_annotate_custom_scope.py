@@ -1221,3 +1221,34 @@ def test_injective_nwo_inputs2():
 
 if __name__ == "__main__":
     tvm_tirx.testing.main()
+
+
+def test_symbolic_texture_channel_dimension():
+    from tvm.s_tir import script as Ts
+
+    n = T.dynamic("n", "int64")
+
+    @I.ir_module
+    class Input:
+        @Ts.function(private=True)
+        def copy5d(
+            A: T.Tensor((1, 2, 3, 4, n), "float32"),
+            B: T.Tensor((1, 2, 3, 4, n), "float32"),
+        ):
+            T.func_attr({"op_pattern": 1})
+            for i, j, k, l, m in T.grid(1, 2, 3, 4, n):
+                B[i, j, k, l, m] = A[i, j, k, l, m]
+
+        @R.function
+        def main(x: R.Tensor((1, 2, 3, 4, n), "float32")):
+            with R.dataflow():
+                out = R.call_tir(
+                    Input.copy5d, (x,), ty_args=[R.Tensor((1, 2, 3, 4, n), "float32")]
+                )
+                R.output(out)
+            return out
+
+    target = tvm_tirx.target.Target({"kind": "opencl", "device": "adreno"}, host="llvm")
+    mod = tvm.relax.transform.AnnotateTIROpPattern()(Input)
+    mod = tvm.relax.backend.adreno.transform.AnnotateCustomMemoryScope(target)(mod)
+    assert "global.texture-nchw" in mod.script()
